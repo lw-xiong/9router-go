@@ -157,6 +157,15 @@ func TestCheckPortReportsNonHealthAnswerAsForeign(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
+	// Stub the probes so the foreign branch is deterministic even on a host
+	// where a real daemon holds a live pid claim: without this, a running
+	// gateway makes checkPort report the wedged branch instead.
+	originalPID, originalPort, originalHealthy := runningPID, portStatus, healthyAt
+	t.Cleanup(func() { runningPID, portStatus, healthyAt = originalPID, originalPort, originalHealthy })
+	runningPID = func() int { return 0 }
+	portStatus = func(string) (bool, string) { return true, "some other process" }
+	healthyAt = func(string) bool { return false }
+
 	got := checkPort(srv.URL)
 	if got.OK {
 		t.Fatalf("server without /health reported as the gateway: %s", got.Detail)

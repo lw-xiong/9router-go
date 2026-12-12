@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
-  import { getModelKind, getModelsByProviderId } from '../../lib/models'
+  import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
   import { TTS_PROVIDER_CONFIG } from '../../lib/ttsProviders'
   import Card from '../../lib/ui/Card.svelte'
 
@@ -55,6 +56,19 @@
   let activeApiKey = $state('')
   let connectionCount = $derived(connections.filter((c) => c.provider === providerId && c.isActive !== 0).length)
 
+  // Registered custom TTS models for this provider — upstream parity with
+  // SttExampleCard: typed pickers merge /api/models/custom (kind-filtered,
+  // providerAlias-matched) with the static bundle instead of showing builtins
+  // only, so a custom-registered tts model appears in this picker (#2153).
+  let customTtsModels = $state<Array<{ id: string; name?: string }>>([])
+  let ttsModels = $derived.by(() => {
+    const builtin = getModelsByProviderId(config.modelKey || providerId).filter((m) => getModelKind(m) === 'tts')
+    const seen = new Set(builtin.map((m) => m.id))
+    const storageAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId
+    const customs = customTtsModels.filter((m) => m.id && !seen.has(m.id) && (m as any).providerAlias && ((m as any).providerAlias === storageAlias || (m as any).providerAlias === providerId))
+    return [...builtin, ...customs]
+  })
+
   onMount(() => {
     const stored = getStoredAPIKey()
     if (stored) {
@@ -74,11 +88,23 @@
     voiceId = config.defaultVoiceId || ''
 
     if (config.hasModelSelector) {
-      const models = getModelsByProviderId(config.modelKey || providerId).filter((m) => getModelKind(m) === 'tts')
+      const models = ttsModels
       if (models.length > 0) {
         selectedModel = models[0].id
       }
     }
+
+    // Custom TTS models, reloaded on customModelChanged (same pattern as SttExampleCard).
+    const storageAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId
+    const loadCustom = () => {
+      api.getCustomModels?.().then((d: any) => {
+        customTtsModels = parseCustomModelsResponse(d).filter(
+          (m: any) => getModelKind(m) === 'tts' && (m.providerAlias === storageAlias || m.providerAlias === providerId)
+        )
+      }).catch(() => {})
+    }
+    loadCustom()
+    return subscribeCustomModelsChanged(loadCustom)
   })
 
   async function openModal() {
@@ -284,7 +310,7 @@
             bind:value={selectedModel}
             class="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary text-text-main"
           >
-            {#each getModelsByProviderId(config.modelKey || providerId).filter((m) => getModelKind(m) === 'tts') as m (m.id)}
+            {#each ttsModels as m (m.id)}
               <option value={m.id}>{m.name || m.id}</option>
             {/each}
           </select>

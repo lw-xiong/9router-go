@@ -443,7 +443,10 @@ func RestoreClaudeStoredThinkingBody(body []byte, provider, model, connectionID 
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body
 	}
-	tType, _ := req["thinking"].(map[string]any)["type"].(string)
+	// Two-step assertion: a body without a thinking object would panic the
+	// chained form (nil interface cannot hold the map type).
+	thinking, _ := req["thinking"].(map[string]any)
+	tType, _ := thinking["type"].(string)
 	if tType != "enabled" && tType != "adaptive" {
 		return body
 	}
